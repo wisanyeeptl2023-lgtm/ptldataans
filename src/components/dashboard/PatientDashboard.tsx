@@ -12,8 +12,10 @@ import {
   Search,
   FileText,
   UserCheck,
-  AlertTriangle
+  AlertTriangle,
+  FileSpreadsheet
 } from 'lucide-react';
+import * as XLSX from 'xlsx';
 import {
   ResponsiveContainer,
   BarChart,
@@ -26,7 +28,8 @@ import {
 import { PatientRecord, UserLogin } from '../../types';
 import { getPatientsFromSupabase, getUsers } from '../../services/db';
 import { BEDatePicker } from '../common/BEDatePicker';
-import { isDateInRange, parseBEDateToTimestamp } from '../../utils/dateUtils';
+import { isDateInRange, parseBEDateToTimestamp, getTodayBEDate } from '../../utils/dateUtils';
+import { showSuccessAlert, showErrorAlert } from '../../utils/sweetalert';
 
 const normalizeSpaces = (str: string): string => str.trim().replace(/\s+/g, ' ');
 
@@ -62,6 +65,32 @@ const compareByNocaseAsc = (a: PatientRecord, b: PatientRecord): number => {
   return compareNumericOrText(a.no || '', b.no || '');
 };
 
+const AGE_GROUP_ORDER = ['<1ปี', '1-12ปี', '13-65ปี', '66-85ปี', '>85ปี'] as const;
+const TIME_OR_GROUP_ORDER = ['1-30 นาที', '>30-60นาที', '>60-120นาที', '>120-240 นาที', '>240นาที'] as const;
+
+const classifyAgeGroup = (rawVal: string | undefined): string => {
+  const raw = String(rawVal ?? '').trim();
+  const num = Number(raw);
+  if (!raw || Number.isNaN(num) || num < 0) return '(ไม่ระบุ)';
+  if (num < 1) return '<1ปี';
+  if (num <= 12) return '1-12ปี';
+  if (num <= 65) return '13-65ปี';
+  if (num <= 85) return '66-85ปี';
+  return '>85ปี';
+};
+
+const classifyTimeORGroup = (rawVal: string | undefined): string => {
+  const raw = String(rawVal ?? '').trim();
+  const num = Number(raw);
+  if (!raw || Number.isNaN(num) || num < 0) return '(ไม่ระบุ)';
+  if (num === 0) return '0 นาที';
+  if (num <= 30) return '1-30 นาที';
+  if (num <= 60) return '>30-60นาที';
+  if (num <= 120) return '>60-120นาที';
+  if (num <= 240) return '>120-240 นาที';
+  return '>240นาที';
+};
+
 const CHART_COLORS = [
   '#059669', // emerald
   '#0284c7', // sky
@@ -75,6 +104,99 @@ const CHART_COLORS = [
   '#64748b'  // slate
 ];
 
+type BreakdownKey =
+  | 'sex'
+  | 'ageGroup'
+  | 'ASA'
+  | 'pct'
+  | 'tegnic'
+  | 'Airway'
+  | 'CaseCode'
+  | 'disect'
+  | 'PainIn'
+  | 'PainOut'
+  | 'postopvisit'
+  | 'timeORGroup'
+  | 'TimePACU'
+  | 'AN'
+  | 'chknote';
+
+const BREAKDOWN_LABELS: Record<BreakdownKey, string> = {
+  sex: 'เพศ (sex)',
+  ageGroup: 'กลุ่มอายุ (age)',
+  ASA: 'ระดับความเสี่ยง (ASA)',
+  pct: 'แผนก (pct)',
+  tegnic: 'วิธีระงับความรู้สึก (tegnic)',
+  Airway: 'ทางเดินหายใจ (Airway)',
+  CaseCode: 'ประเภทเคส (CaseCode)',
+  disect: 'อุณหภูมิร่างกาย (disect)',
+  PainIn: 'Pain In',
+  PainOut: 'Pain Out',
+  postopvisit: 'การเยี่ยมหลังผ่าตัด (postopvisit)',
+  timeORGroup: 'กลุ่มเวลาในห้องผ่าตัด (TimeOR)',
+  TimePACU: 'ระยะเวลาในห้องพักฟื้น (นาที)',
+  AN: 'ชื่อพยาบาลดมยา (AN)',
+  chknote: 'ชื่อผู้บันทึกข้อมูล (chknote)'
+};
+
+const computeBreakdown = (
+  records: PatientRecord[],
+  key: BreakdownKey
+): Array<{ name: string; count: number; percent: string }> => {
+  const total = records.length;
+  if (total === 0) return [];
+  const counts: Record<string, number> = {};
+
+  if (key === 'ageGroup') {
+    AGE_GROUP_ORDER.forEach(label => {
+      counts[label] = 0;
+    });
+  } else if (key === 'timeORGroup') {
+    TIME_OR_GROUP_ORDER.forEach(label => {
+      counts[label] = 0;
+    });
+  }
+
+  records.forEach(p => {
+    let val: string;
+    if (key === 'TimePACU') {
+      const raw = String(p.TimePACU ?? '').trim();
+      const num = Number(raw);
+      if (!raw || Number.isNaN(num) || num < 0) {
+        val = '(ไม่ระบุ)';
+      } else if (num === 0) {
+        val = 'ไม่เข้าPACU';
+      } else {
+        val = 'เข้าPACU';
+      }
+    } else if (key === 'ageGroup') {
+      val = classifyAgeGroup(p.age);
+    } else if (key === 'timeORGroup') {
+      val = classifyTimeORGroup(p.TimeOR);
+    } else {
+      val = (p[key] as string) || '(ไม่ระบุ)';
+    }
+    counts[val] = (counts[val] || 0) + 1;
+  });
+
+  const items = Object.entries(counts).map(([name, count]) => ({
+    name,
+    count,
+    percent: ((count / total) * 100).toFixed(1)
+  }));
+
+  if (key === 'ageGroup') {
+    const order = [...AGE_GROUP_ORDER, '(ไม่ระบุ)'];
+    return items.sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name));
+  }
+  if (key === 'timeORGroup') {
+    const order = [...TIME_OR_GROUP_ORDER, '0 นาที', '(ไม่ระบุ)'];
+    return items.sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name));
+  }
+
+  return items.sort((a, b) => b.count - a.count);
+};
+
 export const PatientDashboard: React.FC = () => {
   const [patients, setPatients] = useState<PatientRecord[]>([]);
   const [supabaseTotal, setSupabaseTotal] = useState<number | null>(null);
@@ -86,9 +208,7 @@ export const PatientDashboard: React.FC = () => {
   const [selectedChknote, setSelectedChknote] = useState<string>('');
   const [patientSearch, setPatientSearch] = useState<string>('');
   const [activeTab, setActiveTab] = useState<'list' | 'stats'>('list');
-  const [selectedBreakdown, setSelectedBreakdown] = useState<
-    'sex' | 'ASA' | 'pct' | 'tegnic' | 'Airway' | 'CaseCode' | 'disect' | 'PainIn' | 'PainOut' | 'postopvisit' | 'AN' | 'chknote'
-  >('tegnic');
+  const [selectedBreakdown, setSelectedBreakdown] = useState<BreakdownKey>('tegnic');
 
   const loadData = async () => {
     setLoading(true);
@@ -207,36 +327,314 @@ export const PatientDashboard: React.FC = () => {
 
   // Breakdown counts and percentages
   const breakdownData = useMemo(() => {
-    if (totalCount === 0) return [];
+    return computeBreakdown(filteredPatients, selectedBreakdown);
+  }, [filteredPatients, selectedBreakdown]);
+
+  // Age group summary (<1ปี, 1-12ปี, 13-65ปี, 66-85ปี, >85ปี)
+  const ageGroupSummary = useMemo(() => {
     const counts: Record<string, number> = {};
+    AGE_GROUP_ORDER.forEach(label => {
+      counts[label] = 0;
+    });
+    filteredPatients.forEach(p => {
+      const grp = classifyAgeGroup(p.age);
+      counts[grp] = (counts[grp] || 0) + 1;
+    });
+    const order = [...AGE_GROUP_ORDER];
+    if ((counts['(ไม่ระบุ)'] || 0) > 0) order.push('(ไม่ระบุ)' as any);
+    return order.map(name => ({
+      name,
+      count: counts[name] || 0,
+      percent: totalCount > 0 ? (((counts[name] || 0) / totalCount) * 100).toFixed(1) : '0.0'
+    }));
+  }, [filteredPatients, totalCount]);
+
+  // TimeOR group summary (1-30 นาที, >30-60นาที, >60-120นาที, >120-240 นาที, >240นาที)
+  const timeORGroupSummary = useMemo(() => {
+    const counts: Record<string, number> = {};
+    TIME_OR_GROUP_ORDER.forEach(label => {
+      counts[label] = 0;
+    });
+    filteredPatients.forEach(p => {
+      const grp = classifyTimeORGroup(p.TimeOR);
+      counts[grp] = (counts[grp] || 0) + 1;
+    });
+    const order: string[] = [...TIME_OR_GROUP_ORDER];
+    if ((counts['0 นาที'] || 0) > 0) order.push('0 นาที');
+    if ((counts['(ไม่ระบุ)'] || 0) > 0) order.push('(ไม่ระบุ)');
+    return order.map(name => ({
+      name,
+      count: counts[name] || 0,
+      percent: totalCount > 0 ? (((counts[name] || 0) / totalCount) * 100).toFixed(1) : '0.0'
+    }));
+  }, [filteredPatients, totalCount]);
+
+  // Summary for TimePACU ("ไม่เข้าPACU" vs "เข้าPACU") & patients with TimePACU > 150 ("อยู่เกินเวลากำหนด")
+  const pacuAnalysis = useMemo(() => {
+    let notEntered = 0;
+    let entered = 0;
+    let unspecified = 0;
+    const overtimeList: Array<{
+      id?: string;
+      hn: string;
+      TimePACU: string;
+      timePacuNum: number;
+      operdate: string;
+      tegnic: string;
+    }> = [];
 
     filteredPatients.forEach(p => {
-      const val = (p[selectedBreakdown] as string) || '(ไม่ระบุ)';
-      counts[val] = (counts[val] || 0) + 1;
+      const raw = String(p.TimePACU ?? '').trim();
+      const num = Number(raw);
+      if (!raw || Number.isNaN(num) || num < 0) {
+        unspecified++;
+        return;
+      }
+      if (num === 0) {
+        notEntered++;
+      } else if (num > 1) {
+        entered++;
+      } else {
+        // Handle TimePACU === 1 cleanly as entered PACU
+        entered++;
+      }
+
+      if (num > 150) {
+        overtimeList.push({
+          id: p.id,
+          hn: p.hn || '-',
+          TimePACU: raw,
+          timePacuNum: num,
+          operdate: p.operdate || '-',
+          tegnic: p.tegnic || '-'
+        });
+      }
     });
 
-    return Object.entries(counts)
-      .map(([name, count]) => ({
-        name,
-        count,
-        percent: ((count / totalCount) * 100).toFixed(1)
-      }))
-      .sort((a, b) => b.count - a.count);
-  }, [filteredPatients, totalCount, selectedBreakdown]);
+    overtimeList.sort((a, b) => b.timePacuNum - a.timePacuNum);
 
-  const breakdownLabels: Record<string, string> = {
-    sex: 'เพศ (sex)',
-    ASA: 'ระดับความเสี่ยง (ASA)',
-    pct: 'แผนก (pct)',
-    tegnic: 'วิธีระงับความรู้สึก (tegnic)',
-    Airway: 'ทางเดินหายใจ (Airway)',
-    CaseCode: 'ประเภทเคส (CaseCode)',
-    disect: 'อุณหภูมิร่างกาย (disect)',
-    PainIn: 'Pain In',
-    PainOut: 'Pain Out',
-    postopvisit: 'การเยี่ยมหลังผ่าตัด (postopvisit)',
-    AN: 'ชื่อพยาบาลดมยา (AN)',
-    chknote: 'ชื่อผู้บันทึกข้อมูล (chknote)'
+    return {
+      notEntered,
+      entered,
+      unspecified,
+      overtimeList
+    };
+  }, [filteredPatients]);
+
+  const breakdownLabels = BREAKDOWN_LABELS;
+
+  const handleExportAllReportsXlsx = () => {
+    try {
+      if (filteredPatients.length === 0) {
+        showErrorAlert('ไม่มีข้อมูลสำหรับส่งออก', 'ไม่พบข้อมูลผู้ป่วยตามเงื่อนไขที่เลือก');
+        return;
+      }
+
+      const fitSheetColumns = (ws: XLSX.WorkSheet, rows: Array<Array<string | number>>) => {
+        const colWidths: number[] = [];
+        rows.forEach(row => {
+          row.forEach((cell, idx) => {
+            const len = String(cell ?? '').length;
+            colWidths[idx] = Math.max(colWidths[idx] || 10, Math.min(len + 4, 48));
+          });
+        });
+        ws['!cols'] = colWidths.map(wch => ({ wch }));
+      };
+
+      const appendAoASheet = (wb: XLSX.WorkBook, name: string, rows: Array<Array<string | number>>) => {
+        const ws = XLSX.utils.aoa_to_sheet(rows);
+        fitSheetColumns(ws, rows);
+        XLSX.utils.book_append_sheet(wb, ws, name);
+      };
+
+      const buildBreakdownRows = (key: BreakdownKey): Array<Array<string | number>> => {
+        const data = computeBreakdown(filteredPatients, key);
+        const rows: Array<Array<string | number>> = [
+          [BREAKDOWN_LABELS[key]],
+          ['ลำดับ', 'รายการ', 'จำนวนนับ (ราย)', 'ร้อยละ (%)']
+        ];
+        data.forEach((item, idx) => {
+          rows.push([idx + 1, item.name, item.count, `${item.percent}%`]);
+        });
+        rows.push(['', 'รวมทั้งหมด', totalCount, '100.0%']);
+        return rows;
+      };
+
+      const wb = XLSX.utils.book_new();
+      const dateRangeLabel =
+        startDate || endDate
+          ? `${startDate || 'เริ่มต้น'} ถึง ${endDate || 'ปัจจุบัน'}`
+          : 'ทั้งหมด (ทุกช่วงวันที่)';
+      const authorLabel = selectedChknote || 'ทั้งหมด';
+
+      // Sheet 1: ภาพรวม_สรุปทุกมิติ
+      const overviewRows: Array<Array<string | number>> = [
+        ['รายงานสรุปสถิติข้อมูลผู้รับบริการระงับความรู้สึก (โรงพยาบาลพัทลุง)'],
+        ['ช่วงวันที่ทำหัตถการ', dateRangeLabel],
+        ['ผู้บันทึกข้อมูล (chknote)', authorLabel],
+        ['วันที่ส่งออกรายงาน', getTodayBEDate()],
+        [],
+        ['ตัวชี้วัดภาพรวม (KPI)', 'ค่า', 'หน่วย'],
+        ['ผู้รับบริการรวม (HN)', totalCount, 'ราย'],
+        ['ค่าเฉลี่ยอายุ (age)', Number(averages.age) || 0, 'ปี'],
+        ['เวลาผ่าตัดเฉลี่ย (TimeOR)', Number(averages.timeOR) || 0, 'นาที'],
+        ['เวลาพักฟื้นเฉลี่ย (TimePACU)', Number(averages.timePACU) || 0, 'นาที'],
+        []
+      ];
+
+      (Object.keys(BREAKDOWN_LABELS) as BreakdownKey[]).forEach(key => {
+        overviewRows.push(...buildBreakdownRows(key));
+        overviewRows.push([]);
+      });
+      appendAoASheet(wb, 'ภาพรวม_สรุปทุกมิติ', overviewRows);
+
+      // Sheet 2: กลุ่มอายุ_age
+      appendAoASheet(wb, 'กลุ่มอายุ_age', [
+        ['รายงานสรุปตามกลุ่มอายุ (age)'],
+        ['ช่วงวันที่', dateRangeLabel, 'ผู้บันทึก', authorLabel],
+        [],
+        ['ลำดับ', 'ช่วงอายุ', 'จำนวนนับ (ราย)', 'ร้อยละ (%)'],
+        ...ageGroupSummary.map((item, idx) => [idx + 1, item.name, item.count, `${item.percent}%`]),
+        ['', 'รวมทั้งหมด', totalCount, '100.0%']
+      ]);
+
+      // Sheet 3: เวลาห้องผ่าตัด_TimeOR
+      appendAoASheet(wb, 'เวลาห้องผ่าตัด_TimeOR', [
+        ['รายงานสรุปกลุ่มเวลาในห้องผ่าตัด (TimeOR)'],
+        ['ช่วงวันที่', dateRangeLabel, 'ผู้บันทึก', authorLabel],
+        [],
+        ['ลำดับ', 'ช่วงเวลาในห้องผ่าตัด', 'จำนวนนับ (ราย)', 'ร้อยละ (%)'],
+        ...timeORGroupSummary.map((item, idx) => [idx + 1, item.name, item.count, `${item.percent}%`]),
+        ['', 'รวมทั้งหมด', totalCount, '100.0%']
+      ]);
+
+      // Sheet 4: ห้องพักฟื้น_PACU & อยู่เกินเวลากำหนด (>150 นาที)
+      const pacuRows: Array<Array<string | number>> = [
+        ['รายงานสรุประยะเวลาในห้องพักฟื้น (TimePACU)'],
+        ['ช่วงวันที่', dateRangeLabel, 'ผู้บันทึก', authorLabel],
+        [],
+        ['สถานะ', 'จำนวนนับ (ราย)', 'ร้อยละ (%)'],
+        [
+          'เข้าPACU (TimePACU > 1)',
+          pacuAnalysis.entered,
+          `${totalCount > 0 ? ((pacuAnalysis.entered / totalCount) * 100).toFixed(1) : '0.0'}%`
+        ],
+        [
+          'ไม่เข้าPACU (TimePACU = 0)',
+          pacuAnalysis.notEntered,
+          `${totalCount > 0 ? ((pacuAnalysis.notEntered / totalCount) * 100).toFixed(1) : '0.0'}%`
+        ],
+        [
+          'อยู่เกินเวลากำหนด (TimePACU > 150)',
+          pacuAnalysis.overtimeList.length,
+          `${totalCount > 0 ? ((pacuAnalysis.overtimeList.length / totalCount) * 100).toFixed(1) : '0.0'}%`
+        ],
+        [],
+        ['รายชื่อผู้ป่วยที่อยู่เกินเวลากำหนด (TimePACU > 150 นาที)'],
+        ['ลำดับ', 'HN', 'TimePACU (นาที)', 'วันที่ผ่าตัด (operdate)', 'วิธีระงับความรู้สึก (tegnic)'],
+        ...pacuAnalysis.overtimeList.map((item, idx) => [
+          idx + 1,
+          item.hn,
+          Number(item.TimePACU) || item.TimePACU,
+          item.operdate,
+          item.tegnic
+        ])
+      ];
+      appendAoASheet(wb, 'ห้องพักฟื้น_PACU', pacuRows);
+
+      // Individual breakdown sheets
+      const singleSheets: Array<{ key: BreakdownKey; sheetName: string }> = [
+        { key: 'sex', sheetName: 'เพศ_sex' },
+        { key: 'ASA', sheetName: 'ระดับความเสี่ยง_ASA' },
+        { key: 'pct', sheetName: 'แผนก_pct' },
+        { key: 'tegnic', sheetName: 'วิธีระงับ_tegnic' },
+        { key: 'Airway', sheetName: 'ทางเดินหายใจ_Airway' },
+        { key: 'CaseCode', sheetName: 'ประเภทเคส_CaseCode' },
+        { key: 'disect', sheetName: 'อุณหภูมิ_disect' },
+        { key: 'postopvisit', sheetName: 'เยี่ยมหลังผ่าตัด_postop' },
+        { key: 'AN', sheetName: 'พยาบาลดมยา_AN' },
+        { key: 'chknote', sheetName: 'ผู้บันทึก_chknote' }
+      ];
+      singleSheets.forEach(({ key, sheetName }) => {
+        appendAoASheet(wb, sheetName, [
+          ...buildBreakdownRows(key)
+        ]);
+      });
+
+      // Pain In & Pain Out combined sheet
+      appendAoASheet(wb, 'Pain_In_Out', [
+        ...buildBreakdownRows('PainIn'),
+        [],
+        ...buildBreakdownRows('PainOut')
+      ]);
+
+      // Full filtered patient records sheet (sorted ascending by nocase)
+      appendAoASheet(wb, 'รายชื่อผู้ป่วยทั้งหมด', [
+        [
+          'ลำดับ',
+          'HN',
+          'ครั้งที่ (no)',
+          'ใบที่ (nocase)',
+          'วันที่ผ่าตัด (operdate)',
+          'เพศ (sex)',
+          'อายุ (age)',
+          'ASA',
+          'ประเภทเคส (CaseCode)',
+          'วิธีระงับความรู้สึก (tegnic)',
+          'ทางเดินหายใจ (Airway)',
+          'แผนก (pct)',
+          'เวลา OR (TimeOR)',
+          'เวลา PACU (TimePACU)',
+          'PainIn',
+          'PainOut',
+          'อุณหภูมิ (disect)',
+          'เยี่ยมหลังผ่าตัด (postopvisit)',
+          'พยาบาลดมยา (AN)',
+          'ผู้บันทึกข้อมูล (chknote)'
+        ],
+        ...filteredPatients.map((p, idx) => [
+          idx + 1,
+          p.hn || '-',
+          p.no || '-',
+          p.nocase || '-',
+          p.operdate || '-',
+          p.sex || '-',
+          p.age || '-',
+          p.ASA || '-',
+          p.CaseCode || '-',
+          p.tegnic || '-',
+          p.Airway || '-',
+          p.pct || '-',
+          p.TimeOR || '-',
+          p.TimePACU || '-',
+          p.PainIn || '-',
+          p.PainOut || '-',
+          p.disect || '-',
+          p.postopvisit || '-',
+          p.AN || '-',
+          p.chknote || '-'
+        ])
+      ]);
+
+      const wbOut = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+      const blob = new Blob([wbOut], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const safeDate = getTodayBEDate().replace(/\//g, '-');
+      a.href = url;
+      a.download = `รายงานผู้ป่วย_สรุปสถิติ_${safeDate}.xlsx`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+
+      showSuccessAlert('ส่งออกรายงาน (.xlsx) เรียบร้อยแล้ว', `ส่งออกข้อมูลทั้งหมด ${totalCount.toLocaleString()} รายการ ครบทุกหมวดรายงาน`);
+    } catch (err: any) {
+      console.error('Export .xlsx error:', err);
+      showErrorAlert('ไม่สามารถส่งออกไฟล์ Excel ได้', err?.message || 'เกิดข้อผิดพลาดระหว่างการสร้างไฟล์ .xlsx');
+    }
   };
 
   return (
@@ -429,11 +827,26 @@ export const PatientDashboard: React.FC = () => {
           </div>
         </div>
 
-        {selectedChknote && (
-          <div className="text-xs text-emerald-800 bg-emerald-50 px-3 py-1 rounded-xl border border-emerald-200 font-medium">
-            กำลังแสดงข้อมูลเฉพาะผู้บันทึก: <strong className="font-bold">{selectedChknote}</strong>
-          </div>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {selectedChknote && (
+            <div className="text-xs text-emerald-800 bg-emerald-50 px-3 py-1.5 rounded-xl border border-emerald-200 font-medium">
+              กำลังแสดงข้อมูลเฉพาะผู้บันทึก: <strong className="font-bold">{selectedChknote}</strong>
+            </div>
+          )}
+          {activeTab === 'stats' && (
+            <button
+              type="button"
+              id="export-all-stats-xlsx-btn"
+              onClick={handleExportAllReportsXlsx}
+              disabled={loading || filteredPatients.length === 0}
+              className="px-4 py-1.5 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white shadow-sm transition-all cursor-pointer flex items-center gap-1.5"
+              title="ส่งออกรายงานสรุปสถิติทุกหมวดเป็นไฟล์ Excel (.xlsx)"
+            >
+              <FileSpreadsheet className="w-4 h-4" />
+              <span>ส่งออกทุกรายงาน (.xlsx)</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Main Tab 1: รายการผู้ป่วย ประกอบด้วยคอลัมภ์ hn, operdate, CaseCode, tegnic, Airway, pct, AN, chknote */}
@@ -691,6 +1104,263 @@ export const PatientDashboard: React.FC = () => {
                         </tr>
                       ))
                     )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          {/* ระยะเวลาในห้องพักฟื้น (นาที) & อยู่เกินเวลากำหนด (TimePACU > 150) */}
+          <div className="bg-white p-6 rounded-3xl border border-emerald-50 shadow-sm space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center border border-emerald-100 shrink-0">
+                  <Clock className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-base text-slate-800">
+                    ระยะเวลาในห้องพักฟื้น (นาที)
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    สรุปจำนวนผู้ป่วยเข้า/ไม่เข้าห้องพักฟื้น (TimePACU) และรายชื่อผู้ป่วยที่อยู่เกินเวลากำหนด (&gt; 150 นาที)
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedBreakdown('TimePACU')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-medium transition-colors cursor-pointer self-start sm:self-auto ${
+                  selectedBreakdown === 'TimePACU'
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                }`}
+              >
+                แสดงในแผนภูมิด้านบน
+              </button>
+            </div>
+
+            {/* Summary Count Cards for TimePACU */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="p-4 rounded-2xl bg-emerald-50/60 border border-emerald-100">
+                <p className="text-xs font-semibold text-emerald-800">เข้าPACU (TimePACU &gt; 1)</p>
+                <div className="flex items-baseline justify-between mt-1.5">
+                  <span className="text-2xl font-black text-emerald-700 font-mono">
+                    {pacuAnalysis.entered.toLocaleString()}
+                  </span>
+                  <span className="text-xs font-bold text-emerald-600 font-mono">
+                    {totalCount > 0 ? ((pacuAnalysis.entered / totalCount) * 100).toFixed(1) : '0.0'}%
+                  </span>
+                </div>
+                <p className="text-[11px] text-emerald-700/80 mt-1">ราย</p>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80">
+                <p className="text-xs font-semibold text-slate-700">ไม่เข้าPACU (TimePACU = 0)</p>
+                <div className="flex items-baseline justify-between mt-1.5">
+                  <span className="text-2xl font-black text-slate-800 font-mono">
+                    {pacuAnalysis.notEntered.toLocaleString()}
+                  </span>
+                  <span className="text-xs font-bold text-slate-600 font-mono">
+                    {totalCount > 0 ? ((pacuAnalysis.notEntered / totalCount) * 100).toFixed(1) : '0.0'}%
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-500 mt-1">ราย</p>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-rose-50/70 border border-rose-200/80">
+                <p className="text-xs font-semibold text-rose-800">อยู่เกินเวลากำหนด (TimePACU &gt; 150)</p>
+                <div className="flex items-baseline justify-between mt-1.5">
+                  <span className="text-2xl font-black text-rose-600 font-mono">
+                    {pacuAnalysis.overtimeList.length.toLocaleString()}
+                  </span>
+                  <span className="text-xs font-bold text-rose-600 font-mono">
+                    {totalCount > 0 ? ((pacuAnalysis.overtimeList.length / totalCount) * 100).toFixed(1) : '0.0'}%
+                  </span>
+                </div>
+                <p className="text-[11px] text-rose-700/80 mt-1">ราย</p>
+              </div>
+            </div>
+
+            {/* Overtime Patients Table: อยู่เกินเวลากำหนด */}
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h4 className="font-bold text-sm text-rose-800 flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                  <span>อยู่เกินเวลากำหนด (TimePACU &gt; 150 นาที)</span>
+                </h4>
+                <span className="text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200 px-2.5 py-0.5 rounded-full">
+                  {pacuAnalysis.overtimeList.length.toLocaleString()} รายการ
+                </span>
+              </div>
+
+              <div className="overflow-auto max-h-80 rounded-2xl border border-slate-100">
+                <table className="w-full text-left text-xs text-slate-700 border-collapse">
+                  <thead className="bg-slate-50 text-[11px] uppercase tracking-wider font-bold text-slate-600 border-b border-slate-200 sticky top-0 z-10">
+                    <tr>
+                      <th className="py-3 px-4 text-center w-14">ลำดับ</th>
+                      <th className="py-3 px-4">HN</th>
+                      <th className="py-3 px-4 text-right">TimePACU (นาที)</th>
+                      <th className="py-3 px-4">วันที่ผ่าตัด (operdate)</th>
+                      <th className="py-3 px-4">วิธีระงับความรู้สึก (tegnic)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {pacuAnalysis.overtimeList.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="py-8 text-center text-slate-400">
+                          ไม่พบผู้ป่วยที่อยู่ห้องพักฟื้นเกินเวลากำหนด (&gt; 150 นาที)
+                        </td>
+                      </tr>
+                    ) : (
+                      pacuAnalysis.overtimeList.map((item, idx) => (
+                        <tr key={item.id || `${item.hn}_${item.operdate}_${idx}`} className="hover:bg-rose-50/30 transition-colors">
+                          <td className="py-2.5 px-4 text-center text-slate-400 font-mono text-[11px]">
+                            {idx + 1}
+                          </td>
+                          <td className="py-2.5 px-4 font-mono font-bold text-emerald-800">
+                            <span className="bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                              {item.hn}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-4 text-right font-mono font-bold text-rose-600">
+                            {item.TimePACU}
+                          </td>
+                          <td className="py-2.5 px-4 whitespace-nowrap text-slate-700 font-medium">
+                            {item.operdate}
+                          </td>
+                          <td className="py-2.5 px-4">
+                            <span className="bg-slate-100 px-2 py-0.5 rounded text-[11px] font-semibold text-slate-700">
+                              {item.tegnic}
+                            </span>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          {/* กลุ่มอายุ (age) & กลุ่มเวลาในห้องผ่าตัด (TimeOR) */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            {/* กลุ่มอายุ (age) */}
+            <div className="bg-white p-6 rounded-3xl border border-emerald-50 shadow-sm space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-10 h-10 rounded-2xl bg-sky-50 text-sky-600 flex items-center justify-center border border-sky-100 shrink-0">
+                    <Users className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="font-bold text-base text-slate-800">
+                      กลุ่มอายุ (age)
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      แบ่งช่วงอายุ &lt;1ปี, 1-12ปี, 13-65ปี, 66-85ปี, &gt;85ปี
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedBreakdown('ageGroup')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-medium transition-colors cursor-pointer self-start sm:self-auto ${
+                    selectedBreakdown === 'ageGroup'
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                  }`}
+                >
+                  แสดงในแผนภูมิด้านบน
+                </button>
+              </div>
+
+              <div className="overflow-x-auto rounded-2xl border border-slate-100">
+                <table className="w-full text-left text-xs text-slate-700 border-collapse">
+                  <thead className="bg-slate-50 text-[11px] uppercase tracking-wider font-bold text-slate-600 border-b border-slate-200">
+                    <tr>
+                      <th className="py-3 px-4">ช่วงอายุ</th>
+                      <th className="py-3 px-4 text-right">จำนวนนับ (ราย)</th>
+                      <th className="py-3 px-4 text-right">ร้อยละ (%)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {ageGroupSummary.map((item, idx) => (
+                      <tr key={item.name} className="hover:bg-sky-50/30 transition-colors">
+                        <td className="py-2.5 px-4 font-semibold text-slate-800 flex items-center gap-2">
+                          <span
+                            className="w-2.5 h-2.5 rounded-full shrink-0"
+                            style={{ backgroundColor: CHART_COLORS[idx % CHART_COLORS.length] }}
+                          />
+                          <span>{item.name}</span>
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono font-bold text-slate-800">
+                          {item.count.toLocaleString()}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono font-bold text-sky-700">
+                          {item.percent}%
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* จัดกลุ่มเวลาในห้องผ่าตัด (TimeOR) */}
+            <div className="bg-white p-6 rounded-3xl border border-emerald-50 shadow-sm space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-10 h-10 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center border border-amber-100 shrink-0">
+                    <Activity className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="font-bold text-base text-slate-800">
+                      กลุ่มเวลาในห้องผ่าตัด (TimeOR)
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      แบ่งช่วงเวลา 1-30, &gt;30-60, &gt;60-120, &gt;120-240, &gt;240 นาที
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedBreakdown('timeORGroup')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-medium transition-colors cursor-pointer self-start sm:self-auto ${
+                    selectedBreakdown === 'timeORGroup'
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                  }`}
+                >
+                  แสดงในแผนภูมิด้านบน
+                </button>
+              </div>
+
+              <div className="overflow-x-auto rounded-2xl border border-slate-100">
+                <table className="w-full text-left text-xs text-slate-700 border-collapse">
+                  <thead className="bg-slate-50 text-[11px] uppercase tracking-wider font-bold text-slate-600 border-b border-slate-200">
+                    <tr>
+                      <th className="py-3 px-4">ช่วงเวลาในห้องผ่าตัด</th>
+                      <th className="py-3 px-4 text-right">จำนวนนับ (ราย)</th>
+                      <th className="py-3 px-4 text-right">ร้อยละ (%)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {timeORGroupSummary.map((item, idx) => (
+                      <tr key={item.name} className="hover:bg-amber-50/30 transition-colors">
+                        <td className="py-2.5 px-4 font-semibold text-slate-800 flex items-center gap-2">
+                          <span
+                            className="w-2.5 h-2.5 rounded-full shrink-0"
+                            style={{ backgroundColor: CHART_COLORS[idx % CHART_COLORS.length] }}
+                          />
+                          <span>{item.name}</span>
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono font-bold text-slate-800">
+                          {item.count.toLocaleString()}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono font-bold text-amber-700">
+                          {item.percent}%
+                        </td>
+                      </tr>
+                    ))}
                   </tbody>
                 </table>
               </div>
