@@ -95,6 +95,61 @@ const setLocal = <T>(key: string, data: T[]) => {
   }
 };
 
+const SUPABASE_PAGE_SIZE = 1000;
+
+interface FetchAllOptions {
+  table: string;
+  orderBy: string;
+  ascending?: boolean;
+  secondaryOrderBy?: string;
+}
+
+const fetchAllFromSupabase = async <T>({
+  table,
+  orderBy,
+  ascending = false,
+  secondaryOrderBy = 'id'
+}: FetchAllOptions): Promise<{ data: T[]; count: number | null }> => {
+  let allRows: T[] = [];
+  let from = 0;
+  let exactCount: number | null = null;
+
+  while (true) {
+    let query = supabase
+      .from(table)
+      .select('*', from === 0 ? { count: 'exact' } : undefined)
+      .order(orderBy, { ascending });
+
+    if (secondaryOrderBy && secondaryOrderBy !== orderBy) {
+      query = query.order(secondaryOrderBy, { ascending: true });
+    }
+
+    const { data, count, error } = await query.range(from, from + SUPABASE_PAGE_SIZE - 1);
+
+    if (error) {
+      throw error;
+    }
+
+    if (from === 0 && typeof count === 'number') {
+      exactCount = count;
+    }
+
+    if (!data || data.length === 0) {
+      break;
+    }
+
+    allRows = allRows.concat(data as T[]);
+
+    if (exactCount !== null ? allRows.length >= exactCount : data.length < SUPABASE_PAGE_SIZE) {
+      break;
+    }
+
+    from += data.length;
+  }
+
+  return { data: allRows, count: exactCount };
+};
+
 // Seed initial system data into Supabase if empty
 export const seedInitialDataIfEmpty = async () => {
   try {
@@ -131,17 +186,16 @@ export const seedInitialDataIfEmpty = async () => {
 // ==================== tbllogin (Users) ====================
 export const getUsers = async (): Promise<UserLogin[]> => {
   try {
-    const { data, error } = await supabase
-      .from('tbllogin')
-      .select('*')
-      .order('createdAt', { ascending: true });
+    const { data } = await fetchAllFromSupabase<UserLogin>({
+      table: 'tbllogin',
+      orderBy: 'createdAt',
+      ascending: true,
+      secondaryOrderBy: 'id'
+    });
 
-    if (!error && data && data.length > 0) {
+    if (data && data.length > 0) {
       setLocal('tbllogin', data);
-      return data as UserLogin[];
-    }
-    if (error) {
-      console.warn('Supabase getUsers error:', error.message);
+      return data;
     }
     return getLocal('tbllogin', INITIAL_USERS);
   } catch (error) {
@@ -216,21 +270,24 @@ export const deleteUser = async (id: string): Promise<void> => {
 };
 
 // ==================== tblPateint (Patient Registry) ====================
+export const getPatientsFromSupabase = async (): Promise<{
+  data: PatientRecord[];
+  exactCount: number | null;
+}> => {
+  const { data, count } = await fetchAllFromSupabase<PatientRecord>({
+    table: 'tblPateint',
+    orderBy: 'createdAt',
+    ascending: false,
+    secondaryOrderBy: 'id'
+  });
+  setLocal('tblPateint', data);
+  return { data, exactCount: count };
+};
+
 export const getPatients = async (): Promise<PatientRecord[]> => {
   try {
-    const { data, error } = await supabase
-      .from('tblPateint')
-      .select('*')
-      .order('createdAt', { ascending: false });
-
-    if (!error && data) {
-      setLocal('tblPateint', data);
-      return data as PatientRecord[];
-    }
-    if (error) {
-      console.warn('Supabase getPatients error:', error.message);
-    }
-    return getLocal('tblPateint', []);
+    const { data } = await getPatientsFromSupabase();
+    return data;
   } catch (error) {
     console.warn('Supabase fallback getPatients:', error);
     return getLocal('tblPateint', []);
@@ -250,8 +307,7 @@ export const addPatient = async (patient: Omit<PatientRecord, 'id'>): Promise<st
       .single();
 
     if (!error && data?.id) {
-      const records = await getPatients();
-      setLocal('tblPateint', [{ id: data.id, ...newRecord }, ...records]);
+      await getPatients();
       return data.id;
     }
     if (error) {
@@ -304,19 +360,14 @@ export const deletePatient = async (id: string): Promise<void> => {
 // ==================== tbldis (Comorbidities) ====================
 export const getDiseaseRecords = async (): Promise<DiseaseRecord[]> => {
   try {
-    const { data, error } = await supabase
-      .from('tbldis')
-      .select('*')
-      .order('createdAt', { ascending: false });
-
-    if (!error && data) {
-      setLocal('tbldis', data);
-      return data as DiseaseRecord[];
-    }
-    if (error) {
-      console.warn('Supabase getDiseaseRecords error:', error.message);
-    }
-    return getLocal('tbldis', []);
+    const { data } = await fetchAllFromSupabase<DiseaseRecord>({
+      table: 'tbldis',
+      orderBy: 'createdAt',
+      ascending: false,
+      secondaryOrderBy: 'id'
+    });
+    setLocal('tbldis', data);
+    return data;
   } catch (error) {
     console.warn('Supabase fallback getDiseaseRecords:', error);
     return getLocal('tbldis', []);
@@ -336,8 +387,7 @@ export const addDiseaseRecord = async (record: Omit<DiseaseRecord, 'id'>): Promi
       .single();
 
     if (!error && data?.id) {
-      const list = await getDiseaseRecords();
-      setLocal('tbldis', [{ id: data.id, ...newRec }, ...list]);
+      await getDiseaseRecords();
       return data.id;
     }
   } catch (error) {
@@ -387,19 +437,14 @@ export const deleteDiseaseRecord = async (id: string): Promise<void> => {
 // ==================== tblOperation (Complications) ====================
 export const getOperationRecords = async (): Promise<ComplicationRecord[]> => {
   try {
-    const { data, error } = await supabase
-      .from('tblOperation')
-      .select('*')
-      .order('createdAt', { ascending: false });
-
-    if (!error && data) {
-      setLocal('tblOperation', data);
-      return data as ComplicationRecord[];
-    }
-    if (error) {
-      console.warn('Supabase getOperationRecords error:', error.message);
-    }
-    return getLocal('tblOperation', []);
+    const { data } = await fetchAllFromSupabase<ComplicationRecord>({
+      table: 'tblOperation',
+      orderBy: 'createdAt',
+      ascending: false,
+      secondaryOrderBy: 'id'
+    });
+    setLocal('tblOperation', data);
+    return data;
   } catch (error) {
     console.warn('Supabase fallback getOperationRecords:', error);
     return getLocal('tblOperation', []);
@@ -419,8 +464,7 @@ export const addOperationRecord = async (record: Omit<ComplicationRecord, 'id'>)
       .single();
 
     if (!error && data?.id) {
-      const list = await getOperationRecords();
-      setLocal('tblOperation', [{ id: data.id, ...newRec }, ...list]);
+      await getOperationRecords();
       return data.id;
     }
   } catch (error) {
@@ -470,19 +514,14 @@ export const deleteOperationRecord = async (id: string): Promise<void> => {
 // ==================== tblDrugServ (Medication Records) ====================
 export const getDrugServRecords = async (): Promise<DrugServRecord[]> => {
   try {
-    const { data, error } = await supabase
-      .from('tblDrugServ')
-      .select('*')
-      .order('createdAt', { ascending: false });
-
-    if (!error && data) {
-      setLocal('tblDrugServ', data);
-      return data as DrugServRecord[];
-    }
-    if (error) {
-      console.warn('Supabase getDrugServRecords error:', error.message);
-    }
-    return getLocal('tblDrugServ', []);
+    const { data } = await fetchAllFromSupabase<DrugServRecord>({
+      table: 'tblDrugServ',
+      orderBy: 'createdAt',
+      ascending: false,
+      secondaryOrderBy: 'id'
+    });
+    setLocal('tblDrugServ', data);
+    return data;
   } catch (error) {
     console.warn('Supabase fallback getDrugServRecords:', error);
     return getLocal('tblDrugServ', []);
@@ -502,8 +541,7 @@ export const addDrugServRecord = async (record: Omit<DrugServRecord, 'id'>): Pro
       .single();
 
     if (!error && data?.id) {
-      const list = await getDrugServRecords();
-      setLocal('tblDrugServ', [{ id: data.id, ...newRec }, ...list]);
+      await getDrugServRecords();
       return data.id;
     }
   } catch (error) {
@@ -700,12 +738,14 @@ const INITIAL_SENTWAGES: SentwageRecord[] = [];
 
 export const getSentwages = async (): Promise<SentwageRecord[]> => {
   try {
-    const { data, error } = await supabase
-      .from('tblsentwage')
-      .select('*')
-      .order('idwage', { ascending: false });
+    const { data } = await fetchAllFromSupabase<any>({
+      table: 'tblsentwage',
+      orderBy: 'idwage',
+      ascending: false,
+      secondaryOrderBy: undefined
+    });
 
-    if (!error && data) {
+    if (data) {
       const normalized: SentwageRecord[] = data.map((r: any) => ({
         id: r.id || r.idwage,
         idwage: r.idwage || '',
@@ -748,9 +788,6 @@ export const getSentwages = async (): Promise<SentwageRecord[]> => {
       }));
       setLocal('tblsentwage', normalized);
       return normalized;
-    }
-    if (error) {
-      console.error('Supabase getSentwages error:', error.message);
     }
   } catch (error) {
     console.error('Supabase fallback getSentwages:', error);

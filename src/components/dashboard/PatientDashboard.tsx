@@ -11,7 +11,8 @@ import {
   Award,
   Search,
   FileText,
-  UserCheck
+  UserCheck,
+  AlertTriangle
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -23,9 +24,11 @@ import {
   Cell
 } from 'recharts';
 import { PatientRecord, UserLogin } from '../../types';
-import { getPatients, getUsers } from '../../services/db';
+import { getPatientsFromSupabase, getUsers } from '../../services/db';
 import { BEDatePicker } from '../common/BEDatePicker';
 import { isDateInRange } from '../../utils/dateUtils';
+
+const normalizeSpaces = (str: string): string => str.trim().replace(/\s+/g, ' ');
 
 const CHART_COLORS = [
   '#059669', // emerald
@@ -42,6 +45,8 @@ const CHART_COLORS = [
 
 export const PatientDashboard: React.FC = () => {
   const [patients, setPatients] = useState<PatientRecord[]>([]);
+  const [supabaseTotal, setSupabaseTotal] = useState<number | null>(null);
+  const [syncError, setSyncError] = useState<string>('');
   const [users, setUsers] = useState<UserLogin[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [startDate, setStartDate] = useState<string>('');
@@ -55,15 +60,18 @@ export const PatientDashboard: React.FC = () => {
 
   const loadData = async () => {
     setLoading(true);
+    setSyncError('');
     try {
-      const [patList, userList] = await Promise.all([
-        getPatients(),
+      const [patRes, userList] = await Promise.all([
+        getPatientsFromSupabase(),
         getUsers()
       ]);
-      setPatients(patList);
+      setPatients(patRes.data);
+      setSupabaseTotal(patRes.exactCount ?? patRes.data.length);
       setUsers(userList);
-    } catch (err) {
-      console.error(err);
+    } catch (err: any) {
+      console.error('Failed to load patients from Supabase:', err);
+      setSyncError(err?.message || 'ไม่สามารถเชื่อมต่อฐานข้อมูล Supabase เพื่อดึงข้อมูลผู้ป่วยได้');
     } finally {
       setLoading(false);
     }
@@ -73,37 +81,37 @@ export const PatientDashboard: React.FC = () => {
     loadData();
   }, []);
 
-  // Distinct list of chknote authors
+  // Distinct list of chknote authors (normalized spacing to avoid duplicates)
   const chknoteOptions = useMemo(() => {
-    const set = new Set<string>();
-    // Collect from patients
+    const map = new Map<string, string>();
     patients.forEach(p => {
       if (p.chknote && p.chknote.trim()) {
-        set.add(p.chknote.trim());
+        const norm = normalizeSpaces(p.chknote);
+        if (!map.has(norm)) map.set(norm, norm);
       }
     });
-    // Also include active users from tbllogin
     users.forEach(u => {
       if (u.AN && u.AN.trim()) {
-        set.add(u.AN.trim());
+        const norm = normalizeSpaces(u.AN);
+        if (!map.has(norm)) map.set(norm, norm);
       }
     });
-    return Array.from(set).sort((a, b) => a.localeCompare(b, 'th'));
+    return Array.from(map.values()).sort((a, b) => a.localeCompare(b, 'th'));
   }, [patients, users]);
 
-  // Filter patients by non-empty HN, operdate range, and selected chknote
+  // Filter patients by operdate range and selected chknote (preserving all Supabase records)
   const filteredPatients = useMemo(() => {
     return patients.filter(p => {
-      if (!p.hn || !p.hn.trim()) return false;
       // Date filter
       if (startDate || endDate) {
-        if (!p.operdate) return true;
-        if (!isDateInRange(p.operdate, startDate, endDate)) return false;
+        if (!isDateInRange(p.operdate, startDate || undefined, endDate || undefined)) {
+          return false;
+        }
       }
       // chknote filter
       if (selectedChknote) {
-        const cNote = (p.chknote || '').trim();
-        if (cNote !== selectedChknote.trim()) return false;
+        const cNote = normalizeSpaces(p.chknote || '');
+        if (cNote !== normalizeSpaces(selectedChknote)) return false;
       }
       return true;
     });
@@ -294,6 +302,26 @@ export const PatientDashboard: React.FC = () => {
         </div>
       </div>
 
+      {/* Supabase Error Alert if sync fails */}
+      {syncError && (
+        <div className="bg-rose-50 border border-rose-200 text-rose-800 rounded-2xl p-4 flex items-center justify-between gap-3 text-xs">
+          <div className="flex items-center gap-2.5">
+            <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0" />
+            <div>
+              <p className="font-bold">เกิดข้อผิดพลาดในการดึงข้อมูลจากฐานข้อมูล Supabase</p>
+              <p className="text-rose-700 mt-0.5">{syncError}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={loadData}
+            className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white font-semibold rounded-xl transition cursor-pointer shrink-0"
+          >
+            ลองใหม่
+          </button>
+        </div>
+      )}
+
       {/* Summary KPI Cards & Averages */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white p-5 rounded-2xl shadow-sm border border-emerald-50 hover:border-emerald-100 transition-all">
@@ -302,7 +330,11 @@ export const PatientDashboard: React.FC = () => {
             {totalCount.toLocaleString()}
           </h3>
           <p className="text-xs text-emerald-600 font-medium mt-1">
-            {selectedChknote ? `บันทึกโดย: ${selectedChknote}` : '✓ ทุกผู้บันทึกข้อมูล'}
+            {selectedChknote
+              ? `บันทึกโดย: ${selectedChknote}`
+              : supabaseTotal !== null
+              ? `✓ ตรงกับ Supabase (${supabaseTotal.toLocaleString()} รายการ)`
+              : '✓ ทุกผู้บันทึกข้อมูล'}
           </p>
         </div>
 
@@ -391,7 +423,7 @@ export const PatientDashboard: React.FC = () => {
                   </span>
                 </h3>
                 <p className="text-xs text-slate-500">
-                  แสดงรายการผู้รับบริการระงับความรู้สึก ครบทั้ง 8 คอลัมน์หลัก
+                  แสดงรายการผู้รับบริการระงับความรู้สึกทั้งหมด ({totalCount.toLocaleString()} รายการ) ครบทั้ง 10 คอลัมน์หลัก
                 </p>
               </div>
             </div>
@@ -419,9 +451,9 @@ export const PatientDashboard: React.FC = () => {
           </div>
 
           {/* Table: hn, no, nocase, operdate, CaseCode, tegnic, Airway, pct, AN, chknote */}
-          <div className="overflow-x-auto rounded-2xl border border-slate-100">
+          <div className="overflow-auto max-h-[650px] rounded-2xl border border-slate-100">
             <table className="w-full text-left text-xs text-slate-700 border-collapse">
-              <thead className="bg-slate-50 text-[11px] uppercase tracking-wider font-bold text-slate-600 border-b border-slate-200">
+              <thead className="bg-slate-50 text-[11px] uppercase tracking-wider font-bold text-slate-600 border-b border-slate-200 sticky top-0 z-10 shadow-2xs">
                 <tr>
                   <th className="py-3 px-3 text-center w-12">ลำดับ</th>
                   <th className="py-3 px-3">HN</th>
@@ -456,7 +488,7 @@ export const PatientDashboard: React.FC = () => {
                       </td>
                       <td className="py-2.5 px-3 font-mono font-bold text-emerald-800">
                         <span className="bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                          {pat.hn}
+                          {pat.hn || '-'}
                         </span>
                       </td>
                       <td className="py-2.5 px-3 text-center font-mono font-semibold text-slate-700">
@@ -503,9 +535,9 @@ export const PatientDashboard: React.FC = () => {
             </table>
           </div>
 
-          <div className="text-[11px] text-slate-400 pt-1 flex items-center justify-between">
-            <span>แสดงผล {searchedPatients.length} จากทั้งหมด {filteredPatients.length} รายการ</span>
-            <span>คอลัมน์: hn, no, nocase, operdate, CaseCode, tegnic, Airway, pct, AN, chknote</span>
+          <div className="text-[11px] text-slate-400 pt-1 flex items-center justify-between flex-wrap gap-2">
+            <span>แสดงผล {searchedPatients.length.toLocaleString()} จากทั้งหมด {filteredPatients.length.toLocaleString()} รายการ</span>
+            <span>ฐานข้อมูล Supabase (tblPateint): {supabaseTotal !== null ? `${supabaseTotal.toLocaleString()} รายการ` : '-'}</span>
           </div>
         </div>
       ) : (
