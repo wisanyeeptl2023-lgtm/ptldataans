@@ -26,9 +26,41 @@ import {
 import { PatientRecord, UserLogin } from '../../types';
 import { getPatientsFromSupabase, getUsers } from '../../services/db';
 import { BEDatePicker } from '../common/BEDatePicker';
-import { isDateInRange } from '../../utils/dateUtils';
+import { isDateInRange, parseBEDateToTimestamp } from '../../utils/dateUtils';
 
 const normalizeSpaces = (str: string): string => str.trim().replace(/\s+/g, ' ');
+
+const compareNumericOrText = (rawA: string, rawB: string): number => {
+  const a = rawA.trim();
+  const b = rawB.trim();
+  if (!a && !b) return 0;
+  if (!a) return 1;
+  if (!b) return -1;
+
+  const numA = Number(a);
+  const numB = Number(b);
+  const isNumA = !Number.isNaN(numA);
+  const isNumB = !Number.isNaN(numB);
+
+  if (isNumA && isNumB) {
+    if (numA !== numB) return numA - numB;
+  } else {
+    const cmp = a.localeCompare(b, 'th', { numeric: true });
+    if (cmp !== 0) return cmp;
+  }
+  return 0;
+};
+
+const compareByNocaseAsc = (a: PatientRecord, b: PatientRecord): number => {
+  const nocaseCmp = compareNumericOrText(a.nocase || '', b.nocase || '');
+  if (nocaseCmp !== 0) return nocaseCmp;
+
+  const dateA = parseBEDateToTimestamp(a.operdate || '');
+  const dateB = parseBEDateToTimestamp(b.operdate || '');
+  if (dateA !== dateB) return dateA - dateB;
+
+  return compareNumericOrText(a.no || '', b.no || '');
+};
 
 const CHART_COLORS = [
   '#059669', // emerald
@@ -99,22 +131,24 @@ export const PatientDashboard: React.FC = () => {
     return Array.from(map.values()).sort((a, b) => a.localeCompare(b, 'th'));
   }, [patients, users]);
 
-  // Filter patients by operdate range and selected chknote (preserving all Supabase records)
+  // Filter patients by operdate range and selected chknote, then sort ascending by nocase
   const filteredPatients = useMemo(() => {
-    return patients.filter(p => {
-      // Date filter
-      if (startDate || endDate) {
-        if (!isDateInRange(p.operdate, startDate || undefined, endDate || undefined)) {
-          return false;
+    return patients
+      .filter(p => {
+        // Date filter
+        if (startDate || endDate) {
+          if (!isDateInRange(p.operdate, startDate || undefined, endDate || undefined)) {
+            return false;
+          }
         }
-      }
-      // chknote filter
-      if (selectedChknote) {
-        const cNote = normalizeSpaces(p.chknote || '');
-        if (cNote !== normalizeSpaces(selectedChknote)) return false;
-      }
-      return true;
-    });
+        // chknote filter
+        if (selectedChknote) {
+          const cNote = normalizeSpaces(p.chknote || '');
+          if (cNote !== normalizeSpaces(selectedChknote)) return false;
+        }
+        return true;
+      })
+      .sort(compareByNocaseAsc);
   }, [patients, startDate, endDate, selectedChknote]);
 
   // Search filter for patient table list
@@ -423,7 +457,7 @@ export const PatientDashboard: React.FC = () => {
                   </span>
                 </h3>
                 <p className="text-xs text-slate-500">
-                  แสดงรายการผู้รับบริการระงับความรู้สึกทั้งหมด ({totalCount.toLocaleString()} รายการ) ครบทั้ง 10 คอลัมน์หลัก
+                  แสดงรายการผู้รับบริการระงับความรู้สึกทั้งหมด ({totalCount.toLocaleString()} รายการ) เรียงตาม ใบที่ (nocase) จากน้อยไปมาก
                 </p>
               </div>
             </div>
