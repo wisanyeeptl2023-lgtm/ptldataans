@@ -12,11 +12,14 @@ import {
   Shield,
   Layers,
   ChevronRight,
-  ClipboardCheck
+  ClipboardCheck,
+  ClipboardList,
+  CalendarX2
 } from 'lucide-react';
 
 export type ActiveTab =
   | 'service_patient'
+  | 'service_preop'
   | 'service_disease'
   | 'service_complication'
   | 'service_drug'
@@ -24,8 +27,10 @@ export type ActiveTab =
   | 'master_disease'
   | 'master_complication'
   | 'master_drug'
+  | 'master_typenovisit'
   | 'master_users'
   | 'dashboard_patient'
+  | 'dashboard_preop'
   | 'dashboard_disease'
   | 'dashboard_complication'
   | 'dashboard_drug'
@@ -62,6 +67,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
           desc: 'เพิ่ม ลบ แก้ไข ข้อมูลผู้ป่วยและหัตถการ',
           icon: Users,
           badge: 'หลัก'
+        },
+        {
+          id: 'service_preop' as ActiveTab,
+          label: 'Pre-op',
+          desc: 'บันทึกเยี่ยมประเมินและ counselling ก่อนผ่าตัด',
+          icon: ClipboardList,
+          badge: 'NEW'
         },
         {
           id: 'service_disease' as ActiveTab,
@@ -112,6 +124,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
           icon: Pill
         },
         {
+          id: 'master_typenovisit' as ActiveTab,
+          label: 'สาเหตุงดเลื่อน',
+          desc: 'จัดการรายการสาเหตุงดเลื่อนผ่าตัด',
+          icon: CalendarX2
+        },
+        {
           id: 'master_users' as ActiveTab,
           label: 'เมนูผู้ใช้งาน',
           desc: 'จัดการสิทธิ์ผู้ใช้งานระบบ',
@@ -128,6 +146,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
           label: 'รายงานผู้ป่วย',
           desc: 'สถิติเพศ, ASA, เทคนิค, ค่าเฉลี่ยเวลา',
           icon: PieChart
+        },
+        {
+          id: 'dashboard_preop' as ActiveTab,
+          label: 'รายงาน Pre-op',
+          desc: 'สรุปสถิติ counselling และสาเหตุงดเลื่อน',
+          icon: ClipboardList,
+          badge: 'NEW'
         },
         {
           id: 'dashboard_disease' as ActiveTab,

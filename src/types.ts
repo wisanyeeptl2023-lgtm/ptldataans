@@ -140,3 +140,39 @@ export interface SentwageRecord {
   ownercase: string; // เจ้าของcase (tbllogin AN status="y")
   createdAt?: string;
 }
+
+export interface MasterTypeNoVisit {
+  typenovisit: string;
+}
+
+export type PreopDeptType = 'OPD' | 'IPD';
+
+export type PreopPctType =
+  | 'CVT'
+  | 'Dental'
+  | 'ENT'
+  | 'Eye'
+  | 'Gen'
+  | 'Neuro'
+  | 'Obs-Gyn'
+  | 'Ortho'
+  | 'ped'
+  | 'plastic'
+  | 'uro';
+
+export type PreopVisitStatus = 'ทำ' | 'ไม่ทำ';
+
+export type PreopTypeVisitStatus = 'งดเลื่อน' | 'ไม่งดเลื่อน';
+
+export interface PreopVisitRecord {
+  idvisit: string; // YYMMDDHHmmss
+  hn: string;
+  depttype: PreopDeptType | string;
+  pct: PreopPctType | string;
+  visit: PreopVisitStatus | string;
+  typevisit: PreopTypeVisitStatus | string;
+  typenovisit?: string;
+  notedate: string; // dd/mm/yyyy พ.ศ.
+  fullname: string; // AN จากหน้า login
+}
+

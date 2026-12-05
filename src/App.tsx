@@ -10,6 +10,7 @@ import { DiseaseRecordView } from './components/service/DiseaseRecordView';
 import { ComplicationRecordView } from './components/service/ComplicationRecordView';
 import { DrugRecordView } from './components/service/DrugRecordView';
 import { SentwageRecordView } from './components/service/SentwageRecordView';
+import { PreopVisitView } from './components/service/PreopVisitView';
 
 // Master Data Views
 import { MasterDataView } from './components/master/MasterDataView';
@@ -21,6 +22,7 @@ import { DiseaseDashboard } from './components/dashboard/DiseaseDashboard';
 import { ComplicationDashboard } from './components/dashboard/ComplicationDashboard';
 import { DrugDashboard } from './components/dashboard/DrugDashboard';
 import { SentwageDashboard } from './components/dashboard/SentwageDashboard';
+import { PreopDashboard } from './components/dashboard/PreopDashboard';
 
 import { showSuccessAlert, showConfirmDialog } from './utils/sweetalert';
 import { SupabaseSchemaModal } from './components/common/SupabaseSchemaModal';
@@ -64,6 +66,8 @@ export default function App() {
     switch (tab) {
       case 'service_patient':
         return 'ทะเบียนผู้ป่วย';
+      case 'service_preop':
+        return 'Pre-op';
       case 'service_disease':
         return 'บันทึกโรคประจำตัว';
       case 'service_complication':
@@ -78,10 +82,14 @@ export default function App() {
         return 'ข้อมูล Complication';
       case 'master_drug':
         return 'ข้อมูลยา';
+      case 'master_typenovisit':
+        return 'สาเหตุงดเลื่อน';
       case 'master_users':
         return 'เมนูผู้ใช้งาน';
       case 'dashboard_patient':
         return 'รายงานผู้ป่วย';
+      case 'dashboard_preop':
+        return 'รายงาน Pre-op';
       case 'dashboard_disease':
         return 'รายงานโรคประจำตัว';
       case 'dashboard_complication':
@@ -137,6 +145,18 @@ export default function App() {
             }
           />
         )}
+        {activeTab === 'service_preop' && (
+          <PreopVisitView
+            currentUser={
+              currentUser || {
+                username: 'adisorn',
+                password: '',
+                AN: 'นายอดิศร ชุมคช',
+                status: 'y'
+              }
+            }
+          />
+        )}
         {activeTab === 'service_disease' && <DiseaseRecordView />}
         {activeTab === 'service_complication' && <ComplicationRecordView />}
         {activeTab === 'service_drug' && <DrugRecordView />}
@@ -145,9 +165,11 @@ export default function App() {
         {activeTab === 'master_disease' && <MasterDataView type="disease" />}
         {activeTab === 'master_complication' && <MasterDataView type="complication" />}
         {activeTab === 'master_drug' && <MasterDataView type="drug" />}
+        {activeTab === 'master_typenovisit' && <MasterDataView type="typenovisit" />}
         {activeTab === 'master_users' && <UserManagementView />}
 
         {activeTab === 'dashboard_patient' && <PatientDashboard />}
+        {activeTab === 'dashboard_preop' && <PreopDashboard />}
         {activeTab === 'dashboard_disease' && <DiseaseDashboard />}
         {activeTab === 'dashboard_complication' && <ComplicationDashboard />}
         {activeTab === 'dashboard_drug' && <DrugDashboard />}

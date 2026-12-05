@@ -9,9 +9,11 @@ import {
   MasterComplication,
   MasterDrug,
   SentwageRecord,
-  AsaLevel
+  AsaLevel,
+  MasterTypeNoVisit,
+  PreopVisitRecord
 } from '../types';
-import { convertIsoToBEDate, convertBEDateToIso, getTodayBEDate } from '../utils/dateUtils';
+import { convertIsoToBEDate, convertBEDateToIso, getTodayBEDate, generateIdVisit } from '../utils/dateUtils';
 
 // Initial seeds fallback
 const INITIAL_USERS: UserLogin[] = [
@@ -108,7 +110,7 @@ const fetchAllFromSupabase = async <T>({
   table,
   orderBy,
   ascending = false,
-  secondaryOrderBy = 'id'
+  secondaryOrderBy
 }: FetchAllOptions): Promise<{ data: T[]; count: number | null }> => {
   let allRows: T[] = [];
   let from = 0;
@@ -1019,3 +1021,269 @@ export const deleteSentwage = async (idOrIdwage: string): Promise<void> => {
   const items = getLocal<SentwageRecord>('tblsentwage', []);
   setLocal('tblsentwage', items.filter(x => x.idwage !== idOrIdwage && x.id !== idOrIdwage));
 };
+
+// ==================== tbltypenovisit (Pre-op Cancellation/Postpone Reasons) ====================
+export const getMasterTypeNoVisits = async (): Promise<MasterTypeNoVisit[]> => {
+  try {
+    const { data } = await fetchAllFromSupabase<MasterTypeNoVisit>({
+      table: 'tbltypenovisit',
+      orderBy: 'typenovisit',
+      ascending: true,
+      secondaryOrderBy: undefined
+    });
+    const list = (data || []).map(item => ({
+      typenovisit: item.typenovisit || ''
+    })).filter(item => item.typenovisit.trim().length > 0);
+    setLocal('tbltypenovisit', list);
+    return list;
+  } catch (error) {
+    console.warn('Supabase fallback getMasterTypeNoVisits:', error);
+    return getLocal<MasterTypeNoVisit>('tbltypenovisit', []);
+  }
+};
+
+export const addMasterTypeNoVisit = async (typenovisit: string): Promise<void> => {
+  const cleanVal = typenovisit.trim();
+  const { error } = await supabase
+    .from('tbltypenovisit')
+    .insert([{ typenovisit: cleanVal }]);
+
+  if (error) {
+    console.error('Supabase addMasterTypeNoVisit error:', error);
+    if (error.code === '23505') {
+      throw new Error(`มีสาเหตุงดเลือน "${cleanVal}" อยู่ในระบบแล้ว`);
+    }
+    throw new Error(`ไม่สามารถบันทึกลงตาราง tbltypenovisit ได้: ${error.message || error.details || 'รหัส ' + error.code}`);
+  }
+
+  const list = await getMasterTypeNoVisits();
+  setLocal('tbltypenovisit', list);
+};
+
+export const updateMasterTypeNoVisit = async (oldValue: string, newValue: string): Promise<void> => {
+  const cleanNew = newValue.trim();
+  const { error } = await supabase
+    .from('tbltypenovisit')
+    .update({ typenovisit: cleanNew })
+    .eq('typenovisit', oldValue);
+
+  if (error) {
+    console.error('Supabase updateMasterTypeNoVisit error:', error);
+    if (error.code === '23505') {
+      throw new Error(`มีสาเหตุงดเลือน "${cleanNew}" อยู่ในระบบแล้ว`);
+    }
+    throw new Error(`ไม่สามารถอัปเดตข้อมูลในตาราง tbltypenovisit ได้: ${error.message || error.details || 'รหัส ' + error.code}`);
+  }
+
+  const list = await getMasterTypeNoVisits();
+  setLocal('tbltypenovisit', list);
+};
+
+export const deleteMasterTypeNoVisit = async (typenovisit: string): Promise<void> => {
+  const { error } = await supabase
+    .from('tbltypenovisit')
+    .delete()
+    .eq('typenovisit', typenovisit);
+
+  if (error) {
+    console.error('Supabase deleteMasterTypeNoVisit error:', error);
+    throw new Error(`ไม่สามารถลบข้อมูลจากตาราง tbltypenovisit ได้: ${error.message || error.details || 'รหัส ' + error.code}`);
+  }
+
+  const list = await getMasterTypeNoVisits();
+  setLocal('tbltypenovisit', list);
+};
+
+// ==================== tblvisit (Pre-op Visits) ====================
+export const getVisits = async (): Promise<PreopVisitRecord[]> => {
+  try {
+    const { data } = await fetchAllFromSupabase<any>({
+      table: 'tblvisit',
+      orderBy: 'idvisit',
+      ascending: false,
+      secondaryOrderBy: undefined
+    });
+
+    const normalized: PreopVisitRecord[] = (data || []).map((r: any) => ({
+      idvisit: r.idvisit || '',
+      hn: r.hn ?? r.HN ?? '',
+      depttype: r.depttype || 'OPD',
+      pct: r.pct || 'Gen',
+      visit: r.visit || 'ทำ',
+      typevisit: r.typevisit || 'ไม่งดเลื่อน',
+      typenovisit: r.typenovisit || '',
+      notedate: r.notedate
+        ? (String(r.notedate).includes('-') ? convertIsoToBEDate(String(r.notedate)) : String(r.notedate))
+        : getTodayBEDate(),
+      fullname: r.fullname || ''
+    }));
+    setLocal('tblvisit', normalized);
+    return normalized;
+  } catch (error) {
+    console.error('Supabase fallback getVisits:', error);
+    return getLocal<PreopVisitRecord>('tblvisit', []);
+  }
+};
+
+const isMissingTypenovisitColumnError = (err: any): boolean => {
+  if (!err) return false;
+  const msg = String(err.message || '');
+  return (
+    err.code === 'PGRST204' ||
+    err.code === '42703' ||
+    msg.toLowerCase().includes('typenovisit')
+  );
+};
+
+export const addVisit = async (
+  record: Omit<PreopVisitRecord, 'idvisit'> & { idvisit?: string }
+): Promise<PreopVisitRecord> => {
+  const finalIdVisit =
+    record.idvisit && record.idvisit.trim().length > 0
+      ? record.idvisit.trim()
+      : generateIdVisit();
+
+  const isoDate =
+    record.notedate && record.notedate.includes('/')
+      ? convertBEDateToIso(record.notedate)
+      : record.notedate;
+
+  const cleanTypeNoVisit =
+    record.typevisit === 'งดเลื่อน' ? (record.typenovisit || '').trim() : '';
+
+  const payload: Record<string, any> = {
+    idvisit: finalIdVisit,
+    hn: (record.hn || '').trim(),
+    depttype: record.depttype || 'OPD',
+    pct: record.pct || 'Gen',
+    visit: record.visit || 'ทำ',
+    typevisit: record.typevisit || 'ไม่งดเลื่อน',
+    typenovisit: cleanTypeNoVisit,
+    notedate: isoDate,
+    fullname: (record.fullname || '').trim()
+  };
+
+  let { data, error } = await supabase
+    .from('tblvisit')
+    .insert([payload])
+    .select('*')
+    .single();
+
+  if (error && isMissingTypenovisitColumnError(error)) {
+    if (cleanTypeNoVisit) {
+      throw new Error(
+        'ไม่พบคอลัมน์ "typenovisit" ในตาราง tblvisit บน Supabase กรุณาเพิ่มคอลัมน์ typenovisit (TEXT) ในตาราง tblvisit ก่อนบันทึกสาเหตุงดเลื่อน'
+      );
+    }
+    const payloadWithoutReason = { ...payload };
+    delete payloadWithoutReason.typenovisit;
+    const retry = await supabase
+      .from('tblvisit')
+      .insert([payloadWithoutReason])
+      .select('*')
+      .single();
+    data = retry.data;
+    error = retry.error;
+  }
+
+  if (error || !data) {
+    const errText = error
+      ? `${error.message}${error.hint ? ' (' + error.hint + ')' : ''}`
+      : 'ไม่พบข้อมูลตอบกลับจากเซิร์ฟเวอร์';
+    console.error('Supabase addVisit error:', error);
+    throw new Error(`ไม่สามารถบันทึกลงตาราง tblvisit ได้: ${errText}`);
+  }
+
+  const created: PreopVisitRecord = {
+    idvisit: data.idvisit || finalIdVisit,
+    hn: data.hn ?? record.hn,
+    depttype: data.depttype ?? record.depttype,
+    pct: data.pct ?? record.pct,
+    visit: data.visit ?? record.visit,
+    typevisit: data.typevisit ?? record.typevisit,
+    typenovisit: data.typenovisit ?? cleanTypeNoVisit,
+    notedate: record.notedate,
+    fullname: data.fullname ?? record.fullname
+  };
+
+  const cached = getLocal<PreopVisitRecord>('tblvisit', []);
+  setLocal('tblvisit', [created, ...cached.filter(x => x.idvisit !== created.idvisit)]);
+  return created;
+};
+
+export const updateVisit = async (
+  idvisit: string,
+  updates: Partial<PreopVisitRecord>
+): Promise<void> => {
+  const isoDate =
+    updates.notedate && updates.notedate.includes('/')
+      ? convertBEDateToIso(updates.notedate)
+      : updates.notedate;
+
+  const payload: Record<string, any> = {};
+  if (updates.hn !== undefined) payload.hn = updates.hn.trim();
+  if (updates.depttype !== undefined) payload.depttype = updates.depttype;
+  if (updates.pct !== undefined) payload.pct = updates.pct;
+  if (updates.visit !== undefined) payload.visit = updates.visit;
+  if (updates.typevisit !== undefined) payload.typevisit = updates.typevisit;
+  if (updates.typenovisit !== undefined) {
+    payload.typenovisit =
+      updates.typevisit === 'งดเลื่อน' ? updates.typenovisit.trim() : '';
+  }
+  if (isoDate !== undefined) payload.notedate = isoDate;
+  if (updates.fullname !== undefined) payload.fullname = updates.fullname.trim();
+
+  let { error } = await supabase
+    .from('tblvisit')
+    .update(payload)
+    .eq('idvisit', idvisit);
+
+  if (error && isMissingTypenovisitColumnError(error)) {
+    if (payload.typenovisit) {
+      throw new Error(
+        'ไม่พบคอลัมน์ "typenovisit" ในตาราง tblvisit บน Supabase กรุณาเพิ่มคอลัมน์ typenovisit (TEXT) ในตาราง tblvisit ก่อนบันทึกสาเหตุงดเลื่อน'
+      );
+    }
+    const payloadWithoutReason = { ...payload };
+    delete payloadWithoutReason.typenovisit;
+    const retry = await supabase
+      .from('tblvisit')
+      .update(payloadWithoutReason)
+      .eq('idvisit', idvisit);
+    error = retry.error;
+  }
+
+  if (error) {
+    console.error('Supabase updateVisit error:', error);
+    throw new Error(
+      `ไม่สามารถอัปเดตข้อมูลในตาราง tblvisit ได้: ${error.message || error.details || 'รหัส ' + error.code}`
+    );
+  }
+
+  const cached = getLocal<PreopVisitRecord>('tblvisit', []);
+  setLocal(
+    'tblvisit',
+    cached.map(x => (x.idvisit === idvisit ? { ...x, ...updates } : x))
+  );
+};
+
+export const deleteVisit = async (idvisit: string): Promise<void> => {
+  const { error } = await supabase
+    .from('tblvisit')
+    .delete()
+    .eq('idvisit', idvisit);
+
+  if (error) {
+    console.error('Supabase deleteVisit error:', error);
+    throw new Error(
+      `ไม่สามารถลบข้อมูลจากตาราง tblvisit ได้: ${error.message || error.details || 'รหัส ' + error.code}`
+    );
+  }
+
+  const cached = getLocal<PreopVisitRecord>('tblvisit', []);
+  setLocal(
+    'tblvisit',
+    cached.filter(x => x.idvisit !== idvisit)
+  );
+};
+

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Plus, Edit2, Trash2, CheckCircle2, RefreshCw, BookOpen, Layers, Pill } from 'lucide-react';
+import { Plus, Edit2, Trash2, CheckCircle2, RefreshCw, BookOpen, Layers, Pill, CalendarX2 } from 'lucide-react';
 import { MasterDisease, MasterComplication, MasterDrug } from '../../types';
 import {
   getMasterDiseases,
@@ -13,12 +13,16 @@ import {
   getMasterDrugs,
   addMasterDrug,
   updateMasterDrug,
-  deleteMasterDrug
+  deleteMasterDrug,
+  getMasterTypeNoVisits,
+  addMasterTypeNoVisit,
+  updateMasterTypeNoVisit,
+  deleteMasterTypeNoVisit
 } from '../../services/db';
 import { showSuccessAlert, showErrorAlert, showConfirmDialog, showLoadingAlert, closeAlert } from '../../utils/sweetalert';
 
 interface MasterDataViewProps {
-  type: 'disease' | 'complication' | 'drug';
+  type: 'disease' | 'complication' | 'drug' | 'typenovisit';
 }
 
 export const MasterDataView: React.FC<MasterDataViewProps> = ({ type }) => {
@@ -51,6 +55,14 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({ type }) => {
       placeholder: 'เช่น Propofol, Fentanyl, Morphine',
       icon: Pill,
       iconColor: 'bg-teal-100 text-teal-700'
+    },
+    typenovisit: {
+      title: 'สาเหตุงดเลื่อน',
+      desc: 'เพิ่ม ลบ แก้ไข สาเหตุงดเลื่อน (ตาราง tbltypenovisit)',
+      label: 'สาเหตุงดเลือน',
+      placeholder: 'เช่น ความดันโลหิตสูง, ไม่ได้ NPO, ผล Lab ผิดปกติ',
+      icon: CalendarX2,
+      iconColor: 'bg-rose-100 text-rose-700'
     }
   }[type];
 
@@ -63,9 +75,12 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({ type }) => {
       } else if (type === 'complication') {
         const res = await getMasterComplications();
         setItems(res.map(r => ({ id: r.id, name: r.Complication })));
-      } else {
+      } else if (type === 'drug') {
         const res = await getMasterDrugs();
         setItems(res.map(r => ({ id: r.id, name: r.drugname })));
+      } else {
+        const res = await getMasterTypeNoVisits();
+        setItems(res.map(r => ({ id: r.typenovisit, name: r.typenovisit })));
       }
     } catch (err) {
       console.error(err);
@@ -93,14 +108,16 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({ type }) => {
       if (editingId) {
         if (type === 'disease') await updateMasterDisease(editingId, inputValue.trim());
         else if (type === 'complication') await updateMasterComplication(editingId, inputValue.trim());
-        else await updateMasterDrug(editingId, inputValue.trim());
+        else if (type === 'drug') await updateMasterDrug(editingId, inputValue.trim());
+        else await updateMasterTypeNoVisit(editingId, inputValue.trim());
 
         closeAlert();
         await showSuccessAlert('แก้ไขสำเร็จ', 'อัปเดตข้อมูลเรียบร้อยแล้ว');
       } else {
         if (type === 'disease') await addMasterDisease(inputValue.trim());
         else if (type === 'complication') await addMasterComplication(inputValue.trim());
-        else await addMasterDrug(inputValue.trim());
+        else if (type === 'drug') await addMasterDrug(inputValue.trim());
+        else await addMasterTypeNoVisit(inputValue.trim());
 
         closeAlert();
         await showSuccessAlert('บันทึกสำเร็จ', 'เพิ่มรายการใหม่เรียบร้อยแล้ว');
@@ -129,7 +146,8 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({ type }) => {
       try {
         if (type === 'disease') await deleteMasterDisease(item.id);
         else if (type === 'complication') await deleteMasterComplication(item.id);
-        else await deleteMasterDrug(item.id);
+        else if (type === 'drug') await deleteMasterDrug(item.id);
+        else await deleteMasterTypeNoVisit(item.id);
 
         closeAlert();
         await showSuccessAlert('ลบข้อมูลสำเร็จ');

@@ -163,6 +163,25 @@ CREATE TABLE IF NOT EXISTS tbldrug (
     "createdAt" TIMESTAMPTZ DEFAULT NOW()
 );
 
+-- 8. ตาราง Pre-op (tblvisit และ tbltypenovisit)
+CREATE TABLE IF NOT EXISTS tbltypenovisit (
+    typenovisit TEXT PRIMARY KEY
+);
+
+CREATE TABLE IF NOT EXISTS tblvisit (
+    idvisit TEXT PRIMARY KEY,
+    hn TEXT NOT NULL,
+    depttype TEXT NOT NULL,
+    pct TEXT NOT NULL,
+    visit TEXT NOT NULL,
+    typevisit TEXT NOT NULL,
+    typenovisit TEXT DEFAULT '',
+    notedate DATE NOT NULL,
+    fullname TEXT NOT NULL
+);
+
+ALTER TABLE tblvisit ADD COLUMN IF NOT EXISTS typenovisit TEXT DEFAULT '';
+
 -- Row Level Security (RLS) & Policies
 ALTER TABLE tbllogin ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "tblPateint" ENABLE ROW LEVEL SECURITY;
@@ -173,6 +192,8 @@ ALTER TABLE tblsentwage ENABLE ROW LEVEL SECURITY;
 ALTER TABLE tbldisname ENABLE ROW LEVEL SECURITY;
 ALTER TABLE tblcom ENABLE ROW LEVEL SECURITY;
 ALTER TABLE tbldrug ENABLE ROW LEVEL SECURITY;
+ALTER TABLE tbltypenovisit ENABLE ROW LEVEL SECURITY;
+ALTER TABLE tblvisit ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY "Allow anon all tbllogin" ON tbllogin FOR ALL USING (true) WITH CHECK (true);
 CREATE POLICY "Allow anon all tblPateint" ON "tblPateint" FOR ALL USING (true) WITH CHECK (true);
@@ -183,6 +204,8 @@ CREATE POLICY "Allow anon all tblsentwage" ON tblsentwage FOR ALL USING (true) W
 CREATE POLICY "Allow anon all tbldisname" ON tbldisname FOR ALL USING (true) WITH CHECK (true);
 CREATE POLICY "Allow anon all tblcom" ON tblcom FOR ALL USING (true) WITH CHECK (true);
 CREATE POLICY "Allow anon all tbldrug" ON tbldrug FOR ALL USING (true) WITH CHECK (true);
+CREATE POLICY "Allow anon all tbltypenovisit" ON tbltypenovisit FOR ALL USING (true) WITH CHECK (true);
+CREATE POLICY "Allow anon all tblvisit" ON tblvisit FOR ALL USING (true) WITH CHECK (true);
 
 -- Seed Initial Data
 INSERT INTO tbllogin (username, password, "AN", status)
@@ -255,7 +278,7 @@ ON CONFLICT (drugname) DO NOTHING;`;
               <Table className="w-4 h-4 text-teal-700 shrink-0 mt-0.5" />
               <div>
                 <span className="text-xs font-bold text-teal-900 block">จำนวนตารางทั้งหมด</span>
-                <span className="text-xs text-teal-800">9 ตาราง (6 บริการ + 3 มาสเตอร์)</span>
+                <span className="text-xs text-teal-800">11 ตาราง (7 บริการ + 4 มาสเตอร์)</span>
               </div>
             </div>
             <div className="p-3 bg-cyan-50 rounded-xl border border-cyan-200 flex items-start gap-2.5">
